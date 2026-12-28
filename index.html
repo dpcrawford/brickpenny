@@ -177,7 +177,8 @@ body.calm #bay::before,body.calm #bay .sky,body.calm #bay .shore{transition:none
   <dl>
     <dt>Toss</dt><dd>Press anywhere on the ground, pull back and let go. A longer pull is a stronger toss. Pull a little sideways to aim. The mark on the strength bar shows your last toss.</dd>
     <dt>Arc</dt><dd>The slider on the left. Low skims and slides. High drops in from above. A lob needs a longer pull to go the same way.</dd>
-    <dt>Grip</dt><dd><b>Flat</b> glides and stays level: the safe choice. <b>Flip</b> tumbles and can stop short. <b>Edge</b> rolls: harder to control, and the best chance of a leaner.</dd>
+    <dt>Hurry</dt><dd>Tap, or press Space, while a penny is moving to speed it along.</dd>
+    <dt>Grip</dt><dd><b>Flat</b> glides and stays level: the safe choice. <b>Flip</b> tumbles and can stop short. <b>Edge</b> rolls: it curls as it slows, is harder to control, and has the best chance of a leaner.</dd>
     <dt>A round</dt><dd>Everyone tosses two pennies, taking turns. The nearest penny wins every penny on the ground. The winner goes first next time, so the others get the last word.</dd>
     <dt>Measuring</dt><dd>From the wall to the nearest edge of the penny, once everything is still, to a hundredth of an inch.</dd>
     <dt>Leaner</dt><dd>A penny propped up against the wall beats everything and doubles the pot. If a later toss knocks it flat, it is an ordinary penny again.</dd>
@@ -450,22 +451,28 @@ THE SOFTWARE.
 // y = 0, and the tossing line is at z = LINE.
 function makeCore(R) {
 'use strict'
-const RAD = .75, HALF = .07, LINE = 72, SIDE = 58, REAR = 118, G = 300, DT = 1 / 480
+const RAD = .75, HALF = .07, LINE = 72, SIDE = 58, REAR = 118, G = 386, DT = 1 / 480
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v, mix = (a, b, k) => a + (b - a) * k
 const rng = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
 const mul = (a, b) => ({ w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w })
 const turn = (x, y, z, a) => { const s = Math.sin(a / 2); return { x: x * s, y: y * s, z: z * s, w: Math.cos(a / 2) } }
 const axisOf = q => ({ x: 2 * (q.x * q.y - q.w * q.z), y: 1 - 2 * (q.x * q.x + q.z * q.z), z: 2 * (q.y * q.z + q.w * q.x) })
 
-// How each place feels underfoot. grip: friction, bounce: how lively, roll: how quickly rolling dies away.
+// How each place feels underfoot. grip: friction, bounce: how lively, roll: how quickly rolling dies away, rough: how
+// unevenly the wall throws a penny back, ring: how long a wobble lasts, seam: how much the joints in the ground jolt.
+const seams = (from, gap, n) => Array.from({ length: n }, (_, i) => from + i * gap)
 const PLACES = {
-  brick: { grip: .34, bounce: .5, wall: .46, wallGrip: .42, roll: .9 },
-  boards: { grip: .44, bounce: .34, wall: .5, wallGrip: .46, roll: 1.2 },
-  station: { grip: .24, bounce: .58, wall: .55, wallGrip: .42, roll: .7 }
+  brick: { grip: .34, bounce: .5, wall: .46, wallGrip: .42, roll: .9, rough: .07, ring: 1, seam: 1, seamX: [-60, -20, 20, 60], seamZ: [40, 80] },
+  boards: { grip: .44, bounce: .34, wall: .5, wallGrip: .46, roll: 1.2, rough: .045, ring: .72, seam: .6, seamX: seams(-58, 6, 20), seamZ: [] },
+  station: { grip: .24, bounce: .58, wall: .55, wallGrip: .42, roll: .7, rough: .012, ring: 1.35, seam: 0, seamX: [], seamZ: [] }
 }
 const STILL = { x: 0, y: 0, z: 0 }
 const GRIPS = ['flat', 'flip', 'edge']
-const ARC = { rise: [.03, 1.2], from: [5, 17] }, SPEED = [40, 190], ROLL = [4, 84]
+// Metal on metal is slippery and not too springy. The ground and walls divide by these, so each place keeps its own feel.
+const COIN = { grip: .3, bounce: .74 }
+const AIR = G / 440 ** 2 // a penny falling flat tops out near 440 inches a second
+const SWING = .978 // how fast a disc's wobble runs round for each turn of its spin: (axial - side) / side inertia
+const ARC = { rise: [.03, 1.2], from: [5, 17] }, SPEED = [45, 218], ROLL = [4.5, 95]
 
 // What the hand does. arc and power run from 0 to 1, aim is an angle (right is positive).
 function release({ arc, power, aim, grip }) {
@@ -477,10 +484,16 @@ function release({ arc, power, aim, grip }) {
   else { s.q = mul(face, turn(0, 0, 1, Math.PI / 2)); const k = Math.min(v * c, 170) / RAD * .8; s.w = { x: -Math.cos(aim) * k, y: 0, z: -Math.sin(aim) * k } } // upright, already rolling
   return s
 }
+// Air pushes on the face of a penny, hardly at all on its edge: a level one glides, a tumbling one is held back
+function air(v, a) { const n = v.x * a.x + v.y * a.y + v.z * a.z, k = -AIR * Math.abs(n) * n; return { x: a.x * k, y: a.y * k, z: a.z * k } }
 // The flight up to the first touch, with nothing in the way
 function flight(o, step = 1 / 60) {
-  const { p, v } = release(o), out = []
-  for (let t = 0; t < 4; t += step) { const y = p.y + v.y * t - G * t * t / 2, z = p.z + v.z * t; if (y < RAD * .3 || z < RAD * .5) break; out.push([p.x + v.x * t, y, z]) }
+  const { p, v, q: q0, w } = release(o), out = [], spin = Math.hypot(w.x, w.y, w.z), by = turn(w.x / spin, w.y / spin, w.z / spin, spin * step); let q = q0
+  for (let t = 0; t < 4; t += step) {
+    if (p.y < RAD * .3 || p.z < RAD * .5) break
+    out.push([p.x, p.y, p.z]); const d = air(v, axisOf(q)); v.x += d.x * step; v.y += (d.y - G) * step; v.z += d.z * step
+    p.x += v.x * step; p.y += v.y * step; p.z += v.z * step; q = mul(by, q)
+  }
   return out
 }
 
@@ -497,15 +510,15 @@ const cents = gap => Math.round(gap * 100) // distances are read to a hundredth 
 function makeTable(place, tune) {
   const P = { ...PLACES[place], ...tune }, world = new R.World({ x: 0, y: -G, z: 0 }), queue = new R.EventQueue(true), what = new Map()
   world.timestep = DT; world.integrationParameters.contact_natural_frequency = 100; world.queryPipeline.update = () => {} // no ray casts are used; skipping this is far cheaper
-  const plane = (name, nx, ny, nz, x, y, z, f, b) => { const c = world.createCollider(new R.ColliderDesc(new R.HalfSpace({ x: nx, y: ny, z: nz })).setTranslation(x, y, z).setFriction(f).setRestitution(b).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitutionCombineRule(R.CoefficientCombineRule.Min)); what.set(c.handle, name); return c }
+  const plane = (name, nx, ny, nz, x, y, z, f, b) => { const c = world.createCollider(new R.ColliderDesc(new R.HalfSpace({ x: nx, y: ny, z: nz })).setTranslation(x, y, z).setFriction(f / COIN.grip).setRestitution(b / COIN.bounce).setFrictionCombineRule(R.CoefficientCombineRule.Multiply).setRestitutionCombineRule(R.CoefficientCombineRule.Multiply)); what.set(c.handle, name); return c }
   // endless planes on every side, so nothing can ever get out
   const floor = plane('floor', 0, 1, 0, 0, 0, 0, P.grip, P.bounce); plane('wall', 0, 0, 1, 0, 0, 0, P.wallGrip, P.wall)
   plane('side', 1, 0, 0, -SIDE, 0, 0, .3, .3); plane('side', -1, 0, 0, SIDE, 0, 0, .3, .3); plane('side', 0, 0, -1, 0, 0, REAR, .3, .1); plane('side', 0, -1, 0, 0, 170, 0, .3, .1)
   const coins = []
-  let drag = P.roll
+  let drag = P.roll, grit = P.grip, luck = Math.random
   function add(who, pose, still) {
     const b = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(pose.p.x, pose.p.y, pose.p.z).setRotation(pose.q).setCcdEnabled(true))
-    const c = world.createCollider(R.ColliderDesc.cylinder(HALF, RAD).setDensity(1).setFriction(.9).setRestitution(.9).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitutionCombineRule(R.CoefficientCombineRule.Min).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), b)
+    const c = world.createCollider(R.ColliderDesc.cylinder(HALF, RAD).setDensity(1).setFriction(COIN.grip).setRestitution(COIN.bounce).setFrictionCombineRule(R.CoefficientCombineRule.Min).setRestitutionCombineRule(R.CoefficientCombineRule.Min).setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), b)
     const coin = { i: coins.length, who, body: b, v: { x: 0, y: 0, z: 0 }, w: { x: 0, y: 0, z: 0 }, touch: -1, wallAt: -1, sideAt: -1, az: 0, prec: 0, flutter: null }
     what.set(c.handle, coin); coins.push(coin); coin.at = pose.p; if (still) b.sleep()
     return coin
@@ -514,14 +527,14 @@ function makeTable(place, tune) {
   T.put = (who, pose) => add(who, pose, true)
   T.toss = (who, o, rand = Math.random) => {
     const s = release(o), n = k => (rand() + rand() + rand() - 1.5) / 1.5 * k // the hand is never quite the same twice
-    const k = 1 + n(.024)
+    luck = rand; const k = 1 + n(mix(.015, .036, o.power)) // a hard toss is harder to judge
     s.v.x *= k; s.v.y *= k * (1 + n(.012)); s.v.z *= k; s.v.x += n(1.4)
-    floor.setFriction(P.grip * (1 + n(.09))) // and no two paths over the ground are equally gritty
+    grit = P.grip * (1 + n(.09)); floor.setFriction(grit / COIN.grip) // and no two paths over the ground are equally gritty
     s.w.x += n(1.2); s.w.y += n(1.2); s.w.z += n(1.2); s.q = mul(turn(0, 0, 1, n(o.grip === 'edge' ? .14 : .06)), s.q) // an upright penny is hard to let go of straight, so rolls wander
     drag = P.roll * (1 + n(.25))
     const c = add(who, s, false); c.body.setLinvel(s.v, true); c.body.setAngvel(s.w, true); c.v = s.v
     for (const q of coins) q.stay = q.fall = null
-    c.hold = Math.cos(mix(56, 82, rand()) * Math.PI / 180) // how steep it must stand for its foot to hold
+    c.hold = Math.cos(mix(52, 81, rand()) * Math.PI / 180) // how steep it must stand for its foot to hold
     T.live = c; T.time = 0; T.quiet = 0; T.busy = true; T.capped = false; T.hits.length = 0
     return c
   }
@@ -534,7 +547,7 @@ function makeTable(place, tune) {
       const lone = coins.every(o => o === c || Math.hypot(o.at.x - p.x, o.at.z - p.z) > RAD * 2 + .12)
       if (tilt > .23 || tilt < .06 || p.y > HALF + RAD * Math.sin(tilt) + .03 || Math.abs(v.y) > 9 || Math.hypot(v.x, v.z) > 9 || rate < 4 || !lone || p.z < RAD + .1) return false
       const q = c.body.rotation(), flat = mul(turn(Math.cos(az), 0, -Math.sin(az), -tilt * 1), q)
-      c.flutter = { t: 0, long: .35 + tilt * 3.2 + Math.min(.25, rate * .008), from: tilt, az, w: c.prec, dir: Math.sign(c.prec) || 1, face: flat, vx: v.x, vz: v.z, x: p.x, z: p.z, tilt, rate: 0 }
+      c.flutter = { t: 0, long: (.35 + tilt * 3.2 + Math.min(.25, rate * .008)) * P.ring, from: tilt, az, w: c.prec, dir: Math.sign(c.prec) || 1, face: flat, vx: v.x, vz: v.z, x: p.x, z: p.z, tilt, rate: 0 }
     }
     const f = c.flutter; f.t += DT
     const k = f.t / f.long
@@ -544,7 +557,7 @@ function makeTable(place, tune) {
     f.tilt = f.from * Math.pow(1 - k, .62); const s = Math.sin(f.tilt)
     f.w += (f.dir * Math.sqrt(4 * G / (RAD * Math.max(.012, s))) - f.w) * Math.min(1, DT * 30); f.rate = Math.abs(f.w)
     f.az += f.w * DT; f.face = mul(turn(0, 1, 0, f.w * (1 - Math.cos(f.tilt)) * DT), f.face)
-    const e = Math.exp(-7 * DT); f.vx *= e; f.vz *= e; f.x += f.vx * DT; f.z = Math.max(RAD + .02, f.z + f.vz * DT)
+    const e = Math.exp(-7 * DT); f.vx *= e; f.vz *= e; { const t = f.dir * 5 * DT, x = f.vx; f.vx += f.vz * t; f.vz -= x * t } f.x += f.vx * DT; f.z = Math.max(RAD + .02, f.z + f.vz * DT)
     c.body.setTranslation({ x: f.x, y: HALF * Math.cos(f.tilt) + RAD * s, z: f.z }, true)
     c.body.setRotation(mul(turn(Math.cos(f.az), 0, -Math.sin(f.az), f.tilt), f.face), true)
     c.body.setLinvel({ x: 0, y: G * DT, z: 0 }, true); c.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
@@ -569,20 +582,43 @@ function makeTable(place, tune) {
       const jump = Math.hypot(v.x - c.v.x, v.y - c.v.y + G * DT * (p.y > RAD * 1.2), v.z - c.v.z), recent = t => T.time - t < .02
       if (jump > 5 && !c.flutter && T.time - (c.heard ?? -1) > .012) { c.heard = T.time; T.hits.push({ kind: recent(c.touch) ? 'coin' : recent(c.wallAt) && v.z - c.v.z > 2 ? 'wall' : recent(c.sideAt) ? 'side' : 'floor', force: jump, i: c.i, x: p.x, y: p.y, z: p.z, t: T.time }) }
       c.v = v; c.w = w
+      const foot = p.y - RAD * Math.sqrt(Math.max(0, 1 - a.y * a.y)) - HALF * Math.abs(a.y), level = Math.hypot(v.x, v.z)
+      if (!c.flutter) {
+        // a spinning penny is a gyroscope: it wobbles in the air, and a rolling one steers into its lean instead of just falling
+        const s = w.x * a.x + w.y * a.y + w.z * a.z, t = SWING * s * DT
+        if (Math.abs(t) > .002) { const px = w.x - s * a.x, py = w.y - s * a.y, pz = w.z - s * a.z, C1 = Math.cos(t), S1 = Math.sin(t); b.setAngvel({ x: s * a.x + px * C1 + (a.y * pz - a.z * py) * S1, y: s * a.y + py * C1 + (a.z * px - a.x * pz) * S1, z: s * a.z + pz * C1 + (a.x * py - a.y * px) * S1 }, true) }
+        if (foot > .1) { const d = air(v, a); b.setLinvel({ x: v.x + d.x * DT, y: v.y + d.y * DT, z: v.z + d.z * DT }, true) }
+      }
+      if (c === T.live) {
+        // hard landings lose more of their bounce than soft ones, and a sliding penny bites as it slows down
+        if (v.y < -2) floor.setRestitution(P.bounce * clamp(1.14 + v.y / 500, .7, 1.1) / COIN.bounce)
+        floor.setFriction(grit * (1 + .28 * Math.exp(-level / 14)) / COIN.grip)
+        if (P.rough && recent(c.wallAt) && c.bumped !== c.wallAt && jump > 8) { c.bumped = c.wallAt; const n = k => (luck() + luck() + luck() - 1.5) / 1.5 * k * P.rough * jump, u = b.linvel(); b.setLinvel({ x: u.x + n(1), y: u.y + n(.8), z: Math.max(.5, u.z + n(.5)) }, true) }
+        // joints between the slabs and boards
+        if (P.seam && foot < .05 && level > 14 && c.was && (P.seamZ.some(s => (c.was.z - s) * (p.z - s) < 0) || P.seamX.some(s => (c.was.x - s) * (p.x - s) < 0))) {
+          const u = b.linvel(), kick = Math.min(15, level * .11) * P.seam; b.setLinvel({ x: u.x * (1 - .04 * P.seam), y: Math.max(u.y, kick), z: u.z * (1 - .04 * P.seam) }, true)
+          c.heard = T.time; T.hits.push({ kind: 'seam', force: level, i: c.i, x: p.x, y: p.y, z: p.z, t: T.time })
+        }
+        c.was = { x: p.x, z: p.z }
+      }
       // rough masonry scrubs off a rolling penny's spin, so it runs back instead of hugging the wall
       if (recent(c.wallAt) && c.scrub !== c.wallAt && v.z > .5 && Math.abs(a.y) < .4) { c.scrub = c.wallAt; b.setAngvel({ x: w.x * -.2, y: w.y * .5, z: w.z * .2 }, true) }
       if (flutter(c, a, p, v, rate)) { moving = true; continue }
       const low = p.y < RAD + .15
       // a penny propped on another can rock by a hair for ever: once it stays in one spot it is eased to rest
-      const k = c.stay, propped = Math.abs(a.y) > .5 || (p.z - RAD * Math.sqrt(Math.max(0, 1 - a.z * a.z)) - HALF * Math.abs(a.z) < .05 && Math.abs(a.z) > .5) || Math.abs(a.y) > .12 && (Math.abs(p.x) > SIDE - RAD * 1.2 || p.z > REAR - RAD * 1.2)
-      if (!k || Math.hypot(p.x - k.x, p.y - k.y, p.z - k.z) > .06 || Math.hypot(a.x - k.ax, a.y - k.ay, a.z - k.az) > .1) c.stay = { x: p.x, y: p.y, z: p.z, ax: a.x, ay: a.y, az: a.z, t: T.time }
+      const on = (c.near || T.time - c.touch < .6 || T.time > 6) && Math.abs(a.y) > .9 && speed < 3, k = c.stay, propped = Math.abs(a.y) > .5 || (p.z - RAD * Math.sqrt(Math.max(0, 1 - a.z * a.z)) - HALF * Math.abs(a.z) < .05 && Math.abs(a.z) > .5) || Math.abs(a.y) > .12 && (Math.abs(p.x) > SIDE - RAD * 1.2 || p.z > REAR - RAD * 1.2)
+      if (!k || Math.hypot(p.x - k.x, p.y - k.y, p.z - k.z) > (on ? .16 : .06) || Math.hypot(a.x - k.ax, a.y - k.ay, a.z - k.az) > (on ? .34 : .1)) c.stay = { x: p.x, y: p.y, z: p.z, ax: a.x, ay: a.y, az: a.z, t: T.time }
       const still = propped ? T.time - c.stay.t : 0, hush = still > .35 ? 25 : 0
-      b.setAngularDamping(low ? drag + late * 1.5 + hush : .02); b.setLinearDamping(low ? .05 + late * .8 + hush : 0)
+      const upright = low && Math.abs(a.y) < .3 && p.z > 4 && c.near == null
+      // a rolling penny runs out of go, starts to lean, and curls round into its last wobble
+      const tire = upright ? 13 / (level + 4) : 0, rock = Math.abs(a.y) > .9 && speed < 2 && rate < 4 ? 10 : 0
+      if (upright && level < 16 && Math.abs(a.y) < .14) { const k = (c.fall ??= luck() < .5 ? -.02 : .02) < 0 ? 1 : -1, d = Math.abs(a.y) > .01 ? Math.sign(a.y) : k, q = .03 * (1 - level / 16) * d; b.applyTorqueImpulse({ x: -a.z * q, y: 0, z: a.x * q }, true) }
+      b.setAngularDamping(low ? drag + late * 1.5 + hush + tire + rock : .02); b.setLinearDamping(low ? .05 + late * .8 + hush : 0)
       const slow = still > .8 || speed < 1.2 && rate < 1.6
       // a shallow leaner's foot skids out from under it, so only a steep one stays up
-      if (c.hold && p.z < RAD && Math.abs(a.y) > c.hold && Math.abs(a.y) < .72 && Math.abs(a.z) > .5 && speed < 4 && rate < 5 && p.z - RAD * Math.sqrt(Math.max(0, 1 - a.z * a.z)) - HALF * Math.abs(a.z) < .06) { b.applyImpulse({ x: 0, y: 0, z: .09 }, true); moving = true }
+      if (c.hold && p.z < RAD && Math.abs(a.y) > c.hold && Math.abs(a.y) < .72 && Math.abs(a.z) > .5 && speed < 4 && rate < 5 && p.z - RAD * Math.sqrt(Math.max(0, 1 - a.z * a.z)) - HALF * Math.abs(a.z) < .06) { b.applyImpulse({ x: 0, y: 0, z: .115 }, true); moving = true }
       // a penny balanced on its edge would be believable but dull: a breath of air tips it over
-      if (slow && !propped) { const k = c.fall ??= a.x * -p.x + a.z * (LINE / 2 - p.z) < 0 ? -.02 : .02; b.applyTorqueImpulse({ x: a.z * k, y: 0, z: -a.x * k }, true); moving = true }
+      if (slow && !propped) { c.fall ??= a.x * -p.x + a.z * (LINE / 2 - p.z) < 0 ? -.02 : .02; const k = Math.abs(a.y) > .01 ? -.02 * Math.sign(a.y) : c.fall; b.applyTorqueImpulse({ x: a.z * k, y: 0, z: -a.x * k }, true); moving = true }
       if (!slow) moving = true
     }
     T.quiet = moving ? 0 : T.quiet + DT
@@ -594,12 +630,12 @@ function makeTable(place, tune) {
   T.free = () => { queue.free(); world.free() }
   return T
 }
-return { RAD, HALF, LINE, SIDE, REAR, G, DT, PLACES, GRIPS, clamp, mix, rng, mul, turn, axisOf, release, flight, measure, cents, makeTable }
+return { RAD, HALF, LINE, SIDE, REAR, G, DT, PLACES, GRIPS, clamp, mix, rng, mul, turn, axisOf, air, release, flight, measure, cents, makeTable }
 }
 if (typeof module !== 'undefined') module.exports = makeCore
 </script>
 <script>// Made by test/tune.cjs: for each place and grip, [arc, best strength, typical distance]
-const AIMS={"brick":{"flat":[[0,0.55,1.07],[0.2,0.5,1.04],[0.4,0.5,0.4],[0.6,0.55,0.77],[0.8,0.65,2.12],[1,0.9,2.27]],"flip":[[0,0.55,1.31],[0.2,0.5,0.69],[0.4,0.5,0.83],[0.6,0.55,1.6],[0.8,0.55,5.78],[1,0.4,3.78]],"edge":[[0,0.3,1.08],[0.2,0.25,1.49],[0.4,0.2,1.59],[0.6,0.15,1.23],[0.8,0.3,2.22],[1,0.4,1.93]]},"boards":{"flat":[[0,0.65,1.05],[0.2,0.6,1.66],[0.4,0.55,1.15],[0.6,0.6,1.49],[0.8,0.7,1.68],[1,0.85,4.14]],"flip":[[0,0.65,0.96],[0.2,0.6,1.74],[0.4,0.55,0.33],[0.6,0.6,2.17],[0.8,0.7,3.19],[1,0.9,3.55]],"edge":[[0,0.4,1.29],[0.2,0.25,1.06],[0.4,0.25,1.37],[0.6,0.15,1.16],[0.8,0.3,1.49],[1,0.4,0.98]]},"station":{"flat":[[0,0.4,1.83],[0.2,0.4,1.64],[0.4,0.4,1.25],[0.6,0.45,1],[0.8,0.6,1.42],[1,0.85,5.38]],"flip":[[0,0.4,1.44],[0.2,0.4,1.02],[0.4,0.4,2.85],[0.6,0.45,1.64],[0.8,0.55,2.13],[1,0.55,6.73]],"edge":[[0,0.25,1.2],[0.2,0.2,1.62],[0.4,0.1,1.63],[0.6,0.15,0.72],[0.8,0.2,2.87],[1,0.2,2.16]]}}
+const AIMS={"brick":{"flat":[[0,0.55,1.1],[0.2,0.5,1.31],[0.4,0.5,1.68],[0.6,0.55,1.45],[0.8,0.65,1.59],[1,0.85,3.97]],"flip":[[0,0.55,0.71],[0.2,0.4,1.76],[0.4,0.45,1.72],[0.6,0.6,2.85],[0.8,0.65,1.19],[1,0.7,5.51]],"edge":[[0,0.45,1.16],[0.2,0.3,1.01],[0.4,0.2,0.99],[0.6,0.15,0.92],[0.8,0.2,0.97],[1,0.35,1.02]]},"boards":{"flat":[[0,0.65,1.21],[0.2,0.55,1.94],[0.4,0.55,0.72],[0.6,0.55,2.05],[0.8,0.65,1.94],[1,0.85,3.19]],"flip":[[0,0.65,0.85],[0.2,0.45,1.77],[0.4,0.5,2.46],[0.6,0.6,1.3],[0.8,0.5,2.89],[1,0.7,3.93]],"edge":[[0,0.55,1.1],[0.2,0.4,1.44],[0.4,0.3,1.33],[0.6,0.25,0.73],[0.8,0.25,0.79],[1,0.4,0.81]]},"station":{"flat":[[0,0.4,0.8],[0.2,0.4,1.99],[0.4,0.4,2.52],[0.6,0.45,2.66],[0.8,0.55,1.93],[1,0.8,5.83]],"flip":[[0,0.4,3.56],[0.2,0.3,2.28],[0.4,0.4,2.87],[0.6,0.4,3.07],[0.8,0.6,0.96],[1,0.85,5.25]],"edge":[[0,0.4,1.46],[0.2,0.25,1.2],[0.4,0.15,1.2],[0.6,0.15,1.37],[0.8,0.15,1.36],[1,0.2,1.14]]}}
 if(typeof module!=="undefined")module.exports=AIMS
 </script>
 <script>// Rules: whose turn it is, who wins the pot, and how the computer players choose a toss. No drawing in here.
@@ -908,14 +944,14 @@ return { setPlace, penny, beacon, METALS }
 <script>// Sound: every noise is made here from scratch. A penny is a handful of high, out-of-tune rings that die at different speeds.
 function makeSound() {
 'use strict'
-let ctx, out, hiss, wob, roll, on = true, last = 0, many = 0
+let ctx, out, bus, hiss, wob, roll, on = true, last = 0, many = 0
 const RING = [[1, .5, 1], [1.53, .38, .8], [2.11, .3, .62], [2.87, .2, .42], [3.61, .12, .3]]
 const FEEL = { brick: { thud: 180, bright: 1, body: .5 }, boards: { thud: 130, bright: .55, body: 1 }, station: { thud: 260, bright: 1.25, body: .3 } }
 let feel = FEEL.brick, echo
 function start() {
   if (ctx) { if (ctx.state === 'suspended' && !document.hidden) ctx.resume(); return }
   const A = window.AudioContext || window.webkitAudioContext; if (!A) return
-  ctx = new A(); out = ctx.createGain(); out.gain.value = on ? .8 : 0
+  ctx = new A(); bus = out = ctx.createGain(); out.gain.value = on ? .8 : 0
   const limit = ctx.createDynamicsCompressor(); out.connect(limit); limit.connect(ctx.destination)
   hiss = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = hiss.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
   const hall = ctx.createBuffer(2, ctx.sampleRate * 1.3, ctx.sampleRate); for (let c = 0; c < 2; c++) { const h = hall.getChannelData(c); for (let i = 0; i < h.length; i++) h[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / h.length, 3.2) }
@@ -929,19 +965,22 @@ function start() {
   wob = { g, lfo }
 }
 const now = () => ctx.currentTime, soft = (p, v, s) => p.setTargetAtTime(v, now(), s)
-function tone(f, v, long, type = 'sine', at = 0) { const t = now() + at, o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .0015); g.gain.exponentialRampToValueAtTime(.0003, t + long); o.connect(g); g.connect(out); o.start(t); o.stop(t + long + .02) }
-function puff(f, v, long, q = .8) { const t = now(), s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = hiss; b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0003, t + long); s.connect(b); b.connect(g); g.connect(out); s.start(t, Math.random() * .8, long + .02) }
+function tone(f, v, long, type = 'sine', at = 0) { const t = now() + at, o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .0015); g.gain.exponentialRampToValueAtTime(.0003, t + long); o.connect(g); g.connect(bus); o.start(t); o.stop(t + long + .02) }
+function puff(f, v, long, q = .8) { const t = now(), s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = hiss; b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0003, t + long); s.connect(b); b.connect(g); g.connect(bus); s.start(t, Math.random() * .8, long + .02) }
 function clink(v, base, long) { const f = base * (.97 + Math.random() * .06); for (const [k, a, d] of RING) tone(f * k, v * a * .34, long * d) }
 return {
   start, set on(v) { on = v; if (ctx) soft(out.gain, v ? .8 : 0, .02) }, get on() { return on },
   sleep(v) { if (ctx) v ? ctx.suspend() : ctx.resume() },
   place(p) { feel = FEEL[p]; if (ctx) echo.gain.value = p === 'station' ? .22 : .04 },
-  hit(kind, force) {
+  hit(kind, force, x = 0, z = 20) { // heard from the side it happens on, and a touch louder close to you
     if (!ctx || !on) return
     const t = now(); many = t - last > .05 ? 0 : many + 1; last = t; if (many > 5) return
-    const v = Math.min(1, force / 170) ** .7
+    const v = Math.min(1, force / 190) ** .7
+    if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(), g = ctx.createGain(); p.pan.value = Math.max(-.8, Math.min(.8, x / 34)); g.gain.value = .85 + Math.min(1, z / 72) * .35; p.connect(g); g.connect(out); bus = p; setTimeout(() => g.disconnect(), 900) }
+    if (kind === 'seam') { tone(feel.thud * 2.1, .1 * v * (.5 + feel.body), .04, 'triangle'); puff(feel === FEEL.boards ? 700 : 2600, .16 * v, .02) } else
     if (kind === 'coin') { clink(.16 + .7 * v, 3300, .5); clink(.1 + .4 * v, 3010, .4) }
     else { clink((.06 + .55 * v) * feel.bright, kind === 'wall' ? 2350 : 2700, .1 + .32 * v); if (force > 14) { tone(feel.thud * (kind === 'wall' ? 1.25 : 1), (kind === 'wall' ? .5 : .3) * v * (.4 + feel.body), .09, 'triangle'); puff(kind === 'wall' ? 900 : 1500, .22 * v, .035) } }
+    bus = out
   },
   toss(power) { if (!ctx || !on) return; tone(3100, .12, .5); tone(4740, .07, .35); puff(700 + power * 900, .16 + .2 * power, .16, .6) },
   roll(v, sliding) { if (!ctx) return; soft(roll.g.gain, on ? Math.min(.16, v * .0018) * (sliding ? .8 : 1) : 0, .03); soft(roll.b.frequency, (sliding ? 1300 : 2100) + Math.min(120, v) * 9, .04) },
@@ -1156,6 +1195,11 @@ const scene = new T.Scene(), camera = new T.PerspectiveCamera(38, 1, 1, 600), lo
 const DOTS = 40, dots = new T.InstancedMesh(new T.SphereGeometry(.42, 12, 8), new T.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: .92, depthWrite: false, toneMapped: false }), DOTS); dots.frustumCulled = false; scene.add(dots)
 const lines = [0, 1].map(() => { const m = new T.Mesh(new T.BoxGeometry(1, .012, 1), new T.MeshBasicMaterial({ color: '#fff', toneMapped: false })); m.visible = false; scene.add(m); return m })
 const BITS = 90, bits = new T.InstancedMesh(new T.CircleGeometry(.12, 10), new T.MeshStandardMaterial({ color: '#ffd27a', metalness: 1, roughness: .25, side: T.DoubleSide }), BITS), bit = Array.from({ length: BITS }, () => ({})); bits.visible = false; bits.frustumCulled = false; scene.add(bits)
+// a puff of dust where a penny strikes, a streak of light behind a fast one, and a mark at the foot of the wall while aiming
+const PUFFS = 48, dust = new T.InstancedMesh(new T.SphereGeometry(.3, 10, 8), new T.MeshLambertMaterial({ transparent: true, opacity: .5, emissive: '#5a4a3a', depthWrite: false }), PUFFS), puff = Array.from({ length: PUFFS }, () => ({ t: 9 })), DUST = { brick: ['#ffe9d2', 8], boards: ['#fff0cc', 6], station: ['#efe6d2', 2] }; let nextPuff = 0; dust.frustumCulled = false; dust.visible = false; scene.add(dust)
+const TAIL = 20, streak = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false })), trail = []; streak.frustumCulled = false; streak.visible = false; scene.add(streak)
+{ const g = streak.geometry, ix = []; for (let i = 0; i < TAIL - 1; i++) ix.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2); g.setIndex(ix); g.setAttribute('position', new T.BufferAttribute(new Float32Array(TAIL * 6), 3)); g.setAttribute('color', new T.BufferAttribute(new Float32Array(TAIL * 8), 4)) }
+const mark = new T.Mesh(new T.RingGeometry(1, 1.35, 32).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: .85, depthWrite: false, toneMapped: false })); mark.visible = false; scene.add(mark)
 let meshes = [], held = null
 const beacon = looks.beacon(), BEACON = [24, 7.6, 1.9]; beacon.group.position.set(...BEACON); beacon.group.visible = false; scene.add(beacon.group)
 let bay = null // the hidden island, while it is open
@@ -1195,12 +1239,13 @@ function lay() { // put the ground back as the game remembers it
   if (place !== game.place) { place = game.place; looks.setPlace(scene, place); sound.place(place) }
   sync()
 }
-function sync() { table.coins.forEach((c, i) => { const p = c.body.translation(), q = c.body.rotation(); meshes[i].position.set(p.x, p.y + .004, p.z); meshes[i].quaternion.set(q.x, q.y, q.z, q.w) }) }
+let carry = null // how far behind the line the hand was at the moment of release
+function sync() { table.coins.forEach((c, i) => { const p = c.body.translation(), q = c.body.rotation(), k = carry && c === table.live ? Math.max(0, 1 - table.time / .16) ** 2 : 0; meshes[i].position.set(p.x + (k && carry.x * k), p.y + .004 + (k && carry.y * k), p.z + (k && carry.z * k)); meshes[i].quaternion.set(q.x, q.y, q.z, q.w) }) }
 function ready(first) {
-  if (held) scene.remove(held); held = looks.penny(who()); scene.add(held)
+  if (held) scene.remove(held); held = looks.penny(who()); held.fresh = true; scene.add(held)
   const near = store.get('closest', null); beacon.group.visible = store.get('leaners', 0) > 0 || Number.isFinite(near) && near <= .1
   focus = null; showLines([]); pull = keyPull = null; hand.aim = 0; hand.power = 0
-  const p = me(); state = p.level ? 'think' : 'aim'; cpu = null
+  hurry = false; const p = me(); state = p.level ? 'think' : 'aim'; cpu = null
   document.body.classList.toggle('wait', !!p.level)
   if (p.level) { cpu = { ...G.think(game.place, p.level, game.poses), t: 0, wait: .85 + Math.random() * .5 }; hint(`${p.name} is lining up`) }
   else hint(tossed < 1 ? 'Pull back anywhere, then let go' : tossed < 3 ? 'A longer pull throws harder. The mark is your last toss' : '')
@@ -1212,12 +1257,12 @@ function ready(first) {
 function toss() {
   const o = cpu || hand; state = 'fly'; acc = 0
   if (!cpu) { lastPower = o.power; tossed++; store.set('tossed', tossed); $('#hand').hidden = true }
-  table.toss(who(), { arc: o.arc, power: o.power, aim: o.aim, grip: o.grip }); meshes.push(held); held = null
+  table.toss(who(), { arc: o.arc, power: o.power, aim: o.aim, grip: o.grip }); { const p = table.live.at; carry = { x: held.position.x - p.x, y: held.position.y - p.y, z: held.position.z - p.z } } meshes.push(held); held = null; pace = 1; hurry = false; trail.length = 0
   sound.toss(o.power); hint(''); $('#clear').hidden = true; document.body.classList.add('wait'); drawAim(); showScore(); gauge(o.power)
 }
 // Every penny is at rest: measure, score, save, and only then show it
 function settled() {
-  sound.flutter(0); sound.roll(0); sync()
+  sound.flutter(0); sound.roll(0); carry = null; streak.visible = false; sync()
   const reads = table.read(), mine = reads.at(-1), human = !me().level, thrower = who(), name = me().name; lastToss = { gap: mine.gap, leaner: mine.leaner }
   if (human) { const c = store.get('closest', null); if (mine.leaner) store.set('leaners', store.get('leaners', 0) + 1); else if (!Number.isFinite(c) || mine.gap < c) store.set('closest', +mine.gap.toFixed(3)) }
   state = 'show'
@@ -1246,7 +1291,20 @@ function result(e, mine) {
     else { call(`${won(e.top.who)} ${pennies(e.won)}`, more || (close ? `By ${((C.cents(e.rival.gap) - C.cents(e.top.gap)) / 100).toFixed(2)} in` : `${inches(e.top)} from the wall`.replace('Touching from', 'Touching')), 2600); if (!game.players[e.top.who].level) sound.tune([784, 988, 1175]); else sound.tune([587, 523]) }
   }
   later(say, calm ? 300 : close ? 1300 : 900)
-  after = () => { if (e.over) matchOver(); else { lay(); ready(true) } }
+  const on = () => { if (e.over) matchOver(); else { lay(); ready(true) } }
+  after = e.tie || calm ? on : () => scoop(e.top.who, on)
+}
+// the winner's pennies leave the ground and fly up to the score
+let haul = null
+function scoop(i, then) {
+  state = 'scoop'; showLines([]); const r = $$('#score .chip')[i].getBoundingClientRect()
+  vec.set((r.left + 22) / innerWidth * 2 - 1, 1 - (r.top + r.height / 2) / innerHeight * 2, .5).unproject(camera).sub(camera.position).normalize().multiplyScalar(11).add(camera.position)
+  haul = { t: 0, then, to: vec.clone(), from: meshes.map(m => m.position.clone()), rang: 0 }
+}
+function moveHaul(dt) {
+  haul.t += dt; const n = meshes.length, gap = Math.min(.09, .4 / n)
+  meshes.forEach((m, i) => { const k = clamp((haul.t - i * gap) / .5, 0, 1), e = k * k * (3 - 2 * k), a = haul.from[i]; m.position.lerpVectors(a, haul.to, e); m.position.y += Math.sin(k * Math.PI) * 1.5; m.scale.setScalar(1 - .55 * e); if (k > 0 && k < 1) m.rotateX(dt * 14); m.visible = k < 1; if (k >= 1 && i >= haul.rang) { haul.rang = i + 1; sound.hit('coin', 16 + i * 3) } })
+  if (haul.t > .55 + n * gap) { const f = haul.then; haul = null; f() }
 }
 let timers = []
 const later = (f, ms) => timers.push(setTimeout(f, ms))
@@ -1266,13 +1324,14 @@ function tenOver() {
   showScore(); openOver(); sound.tune(record ? [523, 659, 784, 1047] : [523, 659])
 }
 const openOver = () => { hint(''); $('#call').classList.remove('show'); $$('dialog[open]').forEach(d => d.close()); $('#over').showModal() }
-function begin(setup) { timers.forEach(clearTimeout); timers = []; after = null; $('#call').classList.remove('show'); sound.flutter(0); sound.roll(0); bits.visible = false; lastToss = null; if (setup.place !== game.place) lastPower = null; game = G.fresh(setup); save(); lay(); ready(true) }
+function begin(setup) { timers.forEach(clearTimeout); timers = []; after = haul = null; streak.visible = false; $('#call').classList.remove('show'); sound.flutter(0); sound.roll(0); bits.visible = false; lastToss = null; if (setup.place !== game.place) lastPower = null; game = G.fresh(setup); save(); lay(); ready(true) }
 
 // ---------- aiming ----------
 const M = new T.Matrix4()
 function drawAim() {
   dots.visible = state === 'aim' && !!(pull || keyPull || hand.power === 0); $('#arc').style.setProperty('--v', hand.arc * ($('#arc div').clientHeight || 130)); $('#arc').setAttribute('aria-valuenow', Math.round(hand.arc * 100)); $('#arc').setAttribute('aria-valuetext', hand.arc < .2 ? 'Slide' : hand.arc > .7 ? 'Lob' : 'Toss')
   $$('#grips button').forEach(b => { const on = b.dataset.grip === hand.grip; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1 })
+  mark.visible = state === 'aim' && !!(pull || keyPull); if (mark.visible) mark.position.set(Math.tan(hand.aim) * LINE, .03, 1.7)
   const u = $('#gauge u'); u.hidden = lastPower === null; if (lastPower !== null) u.style.left = lastPower * 100 + '%'
   if (!dots.visible) return
   // the first part of the flight; all of it in practice and for the very first tosses
@@ -1282,10 +1341,11 @@ function drawAim() {
 }
 function gauge(v) { $('#gauge i').style.width = clamp(v, 0, 1) * 100 + '%'; $('#gauge span').textContent = v > 0 ? `${Math.round(v * 100)}%` : 'Strength' }
 function onBeacon(e) { if (!beacon.group.visible) return false; const [x, y] = toScreen(BEACON[0], BEACON[1] + 2.6, BEACON[2]); return Math.hypot(e.clientX - x, e.clientY - y) < (e.pointerType === 'mouse' ? 26 : 32) }
-const fullPull = () => clamp(innerHeight * .34, 150, 280)
+const fullPull = () => clamp(innerHeight * .4, 160, 340)
 canvas.addEventListener('pointerdown', e => {
   sound.start(); if (e.button > 0) return
   if (state === 'show' && wait > .35 && wait < 90) { wait = Math.min(wait, .15); return } // a tap moves things along
+  if (state === 'fly' || state === 'think') { hurry = true; return }
   if (state !== 'aim' || pull || keyPull) return
   pull = { id: e.pointerId, x: e.clientX, y: e.clientY, light: onBeacon(e) }; try { canvas.setPointerCapture(e.pointerId) } catch {}
   $('#hand').hidden = true; canvas.className = 'drag'
@@ -1316,6 +1376,7 @@ addEventListener('keydown', e => {
   if (k === 'm') return $('#mute').click()
   if (k === 'escape' && (pull || keyPull)) return cancel()
   if ((k === ' ' || k === 'enter') && state === 'show' && !e.repeat && !e.target.closest('button')) { e.preventDefault(); if (wait > .35) wait = .15; return }
+  if (k === ' ' && (state === 'fly' || state === 'think') && !e.repeat && !e.target.closest('button')) { e.preventDefault(); hurry = true; return }
   if (state !== 'aim' || pull) return
   if (k === 'arrowleft' || k === 'arrowright') { hand.aim = clamp(hand.aim + (k === 'arrowleft' ? -.015 : .015), -.26, .26); drawAim(); e.preventDefault() }
   else if (k === 'arrowup' || k === 'arrowdown') { setArc(hand.arc + (k === 'arrowup' ? .05 : -.05)); e.preventDefault() }
@@ -1349,16 +1410,16 @@ function frameUp(reads) { // a view that holds these pennies and the foot of the
 const KEYS = ['px', 'py', 'pz', 'lx', 'ly', 'lz'], view = {}, drift = Object.fromEntries(KEYS.map(k => [k, 0])), vec = new T.Vector3()
 const home = () => ({ px: 0, py: 33, pz: 131, lx: 0, ly: 4.5, lz: 0 })
 function goal() {
-  if (focus && (state === 'show' || state === 'over')) { const { x, z, d, low } = focus, p = low ? .36 : .86; return { px: x + (low ? d * .3 : 0), py: d * Math.sin(p), pz: z + d * Math.cos(p), lx: x, ly: low ? 1 : .2, lz: z } }
-  if (state === 'fly' && !calm && table.time > .22) { const c = table.live.at, z = clamp(c.z, 5, 80), back = camera.aspect < .8 ? 43 : 36; return { px: c.x * .55, py: 17 + z * .1, pz: Math.min(131, z + back), lx: c.x * .7, ly: 2, lz: Math.max(0, z - 12) } }
+  if (focus && (state === 'show' || state === 'scoop' || state === 'over')) { const { x, z, d, low } = focus, p = low ? .36 : .86; return { px: x + (low ? d * .3 : 0), py: d * Math.sin(p), pz: z + d * Math.cos(p), lx: x, ly: low ? 1 : .2, lz: z } }
+  if (state === 'fly' && !calm && table.time > .22) { const p = table.live.at, v = table.live.v, c = { x: p.x + clamp(v.x * .1, -5, 5), z: p.z + clamp(v.z * .1, -9, 5) }, z = clamp(c.z, 5, 80), back = camera.aspect < .8 ? 43 : 36; return { px: c.x * .55, py: 17 + z * .1, pz: Math.min(131, z + back), lx: c.x * .7, ly: 2, lz: Math.max(0, z - 12) } }
   return home()
 }
-let cut = true
+let cut = true, thump = 0
 function moveCamera(dt) {
   const g = goal(), time = state === 'fly' ? .62 : .5
   if (calm || cut) { Object.assign(view, g); for (const k of KEYS) drift[k] = 0; cut = false }
   else { const o = 2 / time, x = o * dt, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x); for (const k of KEYS) { const c = view[k] - g[k], t = (drift[k] + o * c) * dt; drift[k] = (drift[k] - o * t) * e; view[k] = g[k] + (c + t) * e } }
-  camera.position.set(view.px, view.py, view.pz); camera.lookAt(view.lx, view.ly, view.lz); camera.updateMatrixWorld()
+  thump *= Math.exp(-dt * 11); camera.position.set(view.px, view.py - thump * .22, view.pz - thump * .5); camera.lookAt(view.lx, view.ly, view.lz); camera.updateMatrixWorld()
 }
 function toScreen(x, y, z) { vec.set(x, y, z).project(camera); return [(vec.x + 1) / 2 * innerWidth, (1 - vec.y) / 2 * innerHeight] }
 function fit() {
@@ -1374,16 +1435,45 @@ function moveBits(dt) {
   if (!bits.visible) return
   bit.t += dt; bit.forEach((b, i) => { b.vy -= 62 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; if (b.y < .05) { b.y = .05; b.vx = b.vz = b.s = 0 } b.r += b.s * dt; O.position.set(b.x, b.y, b.z); O.rotation.set(b.y > .06 ? b.r : -1.57, b.y > .06 ? b.r * .7 : 0, 0); O.scale.setScalar(clamp(3 - bit.t * 1.3, 0, 1)); O.updateMatrix(); bits.setMatrixAt(i, O.matrix) }); bits.instanceMatrix.needsUpdate = true; if (bit.t > 2.4) bits.visible = false
 }
+function burstDust(h) {
+  const [colour, n] = DUST[game.place], k = Math.min(1, h.force / 160), wall = h.kind === 'wall'; dust.material.color.set(colour); dust.visible = true
+  for (let i = 0; i < Math.ceil(n * k); i++) { const a = Math.random() * 6.28, s = (2 + Math.random() * 7) * (.5 + k); Object.assign(puff[nextPuff++ % PUFFS], { t: 0, long: .35 + Math.random() * .35, x: h.x, y: wall ? h.y : .1, z: wall ? .15 : h.z, vx: Math.cos(a) * s, vy: wall ? Math.sin(a) * s : 2 + Math.random() * 6, vz: wall ? 2 + Math.random() * 6 : Math.sin(a) * s, s: .9 + Math.random() * 1.5 }) }
+}
+function moveDust(dt) {
+  if (!dust.visible) return
+  let any = false; O.rotation.set(0, 0, 0)
+  puff.forEach((p, i) => { p.t += dt; const k = p.t / (p.long || 1), e = Math.exp(-dt * 4); if (k < 1) { any = true; p.vx *= e; p.vy = p.vy * e - 5 * dt; p.vz *= e; p.x += p.vx * dt; p.y = Math.max(.05, p.y + p.vy * dt); p.z += p.vz * dt; O.position.set(p.x, p.y, p.z); O.scale.setScalar(p.s * Math.sin(Math.min(1, k * 1.6 + .25) * Math.PI)) } else O.scale.setScalar(0); O.updateMatrix(); dust.setMatrixAt(i, O.matrix) })
+  dust.instanceMatrix.needsUpdate = true; dust.visible = any
+}
+function moveStreak(c, dt) { // a fading ribbon through the last few places the penny has been
+  trail.unshift({ x: meshes.at(-1).position.x, y: meshes.at(-1).position.y, z: meshes.at(-1).position.z, v: Math.hypot(c.v.x, c.v.y, c.v.z), t: 0 }); for (const p of trail) p.t += dt; while (trail.length > TAIL || trail.length && trail.at(-1).t > .2) trail.pop()
+  streak.visible = trail.length > 2 && !calm; if (!streak.visible) return
+  const P = streak.geometry.attributes.position, K = streak.geometry.attributes.color
+  for (let i = 0; i < TAIL; i++) { const p = trail[Math.min(i, trail.length - 1)], k = Math.max(0, 1 - p.t / .2), w = .5 * k, a = i < trail.length ? .5 * k * clamp((p.v - 45) / 90, 0, 1) : 0; P.setXYZ(i * 2, p.x - w, p.y, p.z); P.setXYZ(i * 2 + 1, p.x + w, p.y, p.z); K.setXYZW(i * 2, 1, .93, .78, a); K.setXYZW(i * 2 + 1, 1, .93, .78, a) }
+  P.needsUpdate = K.needsUpdate = true
+}
+const lag = { x: 0, y: 0, z: 0 }
 function hold(dt, now) { // the penny waiting in front of you
   if (!held) return
   const o = cpu || hand, s = C.release({ ...o, power: .3 }), back = o.power * 7
-  held.position.set(s.p.x + Math.sin(-o.aim) * back, s.p.y + (calm ? 0 : Math.sin(now * .0021) * .25), s.p.z + back); Q.set(s.q.x, s.q.y, s.q.z, s.q.w); held.quaternion.slerp(Q, 1 - Math.exp(-dt * 12))
+  // it follows the hand like something with weight, a moment behind
+  const to = { x: s.p.x + Math.sin(-o.aim) * back, y: s.p.y - o.power * .8, z: s.p.z + back }, near = held.fresh || calm ? 1 : 1 - Math.exp(-dt * 16); held.fresh = false
+  for (const k of ['x', 'y', 'z']) lag[k] = mix(near === 1 ? to[k] : lag[k], to[k], near)
+  held.position.set(lag.x, lag.y + (calm ? 0 : Math.sin(now * .0021) * .25 * (1 - o.power)), lag.z); Q.set(s.q.x, s.q.y, s.q.z, s.q.w); held.quaternion.slerp(Q, 1 - Math.exp(-dt * 12))
+}
+let pace = 1, hurry = false
+// Time slows a little when a penny is up on its edge at the wall, and moves along when one is dying far away or you tap
+function tempo() {
+  const c = table.live, p = c.at, up = Math.abs(C.axisOf(c.body.rotation()).y), v = Math.hypot(c.v.x, c.v.y, c.v.z)
+  if (hurry) return 2.6
+  if (!calm && p.z < RAD + 1.1 && p.y < 2.2 && up < .82 && v < 24 && !c.flutter && table.time > .3 && table.time < 6) return .42
+  return table.time > 2 && p.z > 14 && v < 26 ? 1.8 : 1
 }
 function play(dt) {
-  acc = Math.min(acc + dt, .1); while (acc >= C.DT && table.busy) { table.step(); acc -= C.DT }
-  sync(); for (const h of table.hits) if (h.force > 7) sound.hit(h.kind, h.force); table.hits.length = 0
+  pace += (tempo() - pace) * (1 - Math.exp(-dt * 9)); acc = Math.min(acc + dt * pace, .1); while (acc >= C.DT && table.busy) { table.step(); acc -= C.DT }
+  sync(); for (const h of table.hits) if (h.force > 7) { sound.hit(h.kind, h.force, h.x, h.z); if (h.force > 28 && h.kind !== 'seam') { if (h.kind !== 'coin') burstDust(h); if (small && sound.on && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(Math.min(22, 4 + h.force / 9)) } if (h.kind === 'wall' && h.force > 60 && !calm) thump = Math.min(1, h.force / 220) } table.hits.length = 0; moveStreak(table.live, dt)
   const f = table.coins.find(c => c.flutter)?.flutter, c = table.live, a = C.axisOf(c.body.rotation()), low = c.at.y < RAD + .06, v = Math.hypot(c.v.x, c.v.z), up = Math.abs(a.y) < .55, flat = Math.abs(a.y) > .985 && c.at.y < HALF + .05
-  sound.flutter(f ? f.rate : 0, f ? f.tilt : 0); sound.roll(low && !f && (up || flat) && v > 1.5 ? v : 0, flat)
+  sound.flutter(f ? f.rate * Math.min(1, pace) : 0, f ? f.tilt : 0); sound.roll(low && !f && (up || flat) && v > 1.5 ? v : 0, flat)
   if (!table.busy) settled()
 }
 function frame(now) {
@@ -1393,11 +1483,12 @@ function frame(now) {
   if (!document.querySelector('dialog[open]')) {
     if (state === 'fly') play(dt)
     else if (state === 'show') { wait -= dt; if (wait <= 0) { const f = after; after = null; timers.forEach(clearTimeout); timers = []; f() } }
-    else if (state === 'think') { cpu.t += dt; const k = clamp((cpu.t - cpu.wait) / .55, 0, 1), full = cpu.full ??= cpu.power; cpu.power = full * k * k * (3 - 2 * k); gauge(cpu.power); if (k >= 1) { cpu.power = full; toss() } }
+    else if (state === 'scoop') moveHaul(dt)
+    else if (state === 'think') { cpu.t += dt * (hurry ? 2.6 : 1); const k = clamp((cpu.t - cpu.wait) / .55, 0, 1), full = cpu.full ??= cpu.power; cpu.power = full * k * k * (3 - 2 * k); gauge(cpu.power); if (k >= 1) { cpu.power = full; toss() } }
     else if (state === 'aim' && keyPull) { keyPull.t += dt; hand.power = .5 - .5 * Math.cos(keyPull.t * 1.5); gauge(hand.power); drawAim() }
   } else { sound.roll(0); sound.flutter(0) }
   if (state === 'aim' || state === 'think') hold(dt, now)
-  moveBits(dt); moveCamera(dt); if (tags.length) placeTags()
+  moveBits(dt); moveDust(dt); moveCamera(dt); if (tags.length) placeTags()
   if (!$('#hand').hidden) { const h = $('#hand'); h.style.left = innerWidth / 2 + 'px'; h.style.top = innerHeight * .55 + 'px'; h.style.setProperty('--far', fullPull() * .5 + 'px') }
   renderer.render(scene, camera)
 }
@@ -1455,7 +1546,7 @@ $('#bay').addEventListener('keydown', e => {
 sound.on = store.get('sound', true) !== false; $('#mute').setAttribute('aria-pressed', sound.on)
 setCalm(calm); lay(); fit(); ready(!game.poses.length && !game.round)
 // for tests: a look at what is going on, without a way to change it
-window.brickpenny = { get now() { return { state, game: structuredClone(game), arc: hand.arc, grip: hand.grip, aim: hand.aim, power: hand.power, lastPower, lastToss, tossed, wait, frames, calm, sound: sound.on, time: table.time, tags: tags.map(t => ({ who: t.r.who, gap: t.r.gap, leaner: t.r.leaner })), view: { ...view } } }, get bay() { return bay }, BEACON, get coins() { return table.poses() }, toScreen, fullPull, info: renderer.info, C, cost(n = 20) { const g = renderer.getContext(), p = new Uint8Array(4), t = performance.now(); for (let i = 0; i < n; i++) { renderer.render(scene, camera); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p) } return (performance.now() - t) / n } }
+window.brickpenny = { get now() { return { state, game: structuredClone(game), arc: hand.arc, grip: hand.grip, aim: hand.aim, power: hand.power, lastPower, lastToss, tossed, wait, frames, calm, pace, dust: puff.filter(p => p.t < (p.long || 0)).length, streak: streak.visible, mark: mark.visible, haul: !!haul, held: held && held.position.toArray(), live: meshes.length && state === 'fly' ? meshes.at(-1).position.toArray() : null, sound: sound.on, time: table.time, tags: tags.map(t => ({ who: t.r.who, gap: t.r.gap, leaner: t.r.leaner })), view: { ...view } } }, get bay() { return bay }, BEACON, get coins() { return table.poses() }, toScreen, fullPull, info: renderer.info, C, cost(n = 20) { const g = renderer.getContext(), p = new Uint8Array(4), t = performance.now(); for (let i = 0; i < n; i++) { renderer.render(scene, camera); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, p) } return (performance.now() - t) / n } }
 requestAnimationFrame(t => { prev = t; frame(t) })
 })()
 </script>
