@@ -180,6 +180,7 @@ body.calm #bay::before,body.calm #bay .sky,body.calm #bay .shore{transition:none
     <dt>Hurry</dt><dd>Tap, or press Space, while a penny is moving to speed it along.</dd>
     <dt>Grip</dt><dd><b>Flat</b> glides and stays level: the safe choice. <b>Flip</b> tumbles and can stop short. <b>Edge</b> rolls: it curls as it slows, is harder to control, and has the best chance of a leaner.</dd>
     <dt>A round</dt><dd>Everyone tosses two pennies, taking turns. The nearest penny wins every penny on the ground. The winner goes first next time, so the others get the last word.</dd>
+    <dt>Ground</dt><dd>Joints jolt a sliding or rolling penny. On the sidewalk, cracks turn it a little and pits can stop a slow one. Look at the ground, then pick your path or go over it.</dd>
     <dt>Measuring</dt><dd>From the wall to the nearest edge of the penny, once everything is still, to a hundredth of an inch.</dd>
     <dt>Leaner</dt><dd>A penny propped up against the wall beats everything and doubles the pot. If a later toss knocks it flat, it is an ordinary penny again.</dd>
     <dt>Knocks</dt><dd>Pennies count where they lie after the last toss, whoever moved them. You may knock yours in or theirs away.</dd>
@@ -466,6 +467,28 @@ const PLACES = {
   boards: { grip: .44, bounce: .34, wall: .5, wallGrip: .46, roll: 1.2, rough: .045, ring: .72, seam: .6, seamX: seams(-58, 6, 20), seamZ: [] },
   station: { grip: .24, bounce: .58, wall: .55, wallGrip: .42, roll: .7, rough: .012, ring: 1.35, seam: 0, seamX: [], seamZ: [] }
 }
+// The sidewalk's cracks and pits. The drawing and the physics both read this, so what you see is what a penny meets.
+const MARKS = { brick: (() => {
+  const r = rng(31), cracks = [[-20, 27, .5, 30], [20, 58, 2.5, 24], [46, 0, 1.9, 34], [-52, 80, -.9, 30]].map(([x, z, a, l]) => { const p = [[x, z]]; let t = a; for (let i = 0; i < l; i++) { t += (r() - .5) * .9; t += (a - t) * .2; x += Math.cos(t) * .8; z += Math.sin(t) * .8; p.push([x, z]) } return p })
+  const pits = Array.from({ length: 26 }, () => ({ x: (r() - .5) * 130, z: 8 + r() * 112, a: .4 + r() * .5, b: .35 + r() * .4, turn: r() * 3 }))
+  return { cracks, pits }
+})() }
+// The piece of crack a penny crosses between two places, as a direction, or null
+function crossed(M, a, b) {
+  for (const c of M.cracks) for (let i = 1; i < c.length; i++) {
+    const [x, z] = c[i - 1], u = c[i][0] - x, v = c[i][1] - z, s = b.x - a.x, t = b.z - a.z, d = s * v - t * u; if (Math.abs(d) < 1e-9) continue
+    const k = ((x - a.x) * v - (z - a.z) * u) / d, m = ((x - a.x) * t - (z - a.z) * s) / d
+    if (k >= 0 && k < 1 && m >= 0 && m <= 1) { const n = Math.hypot(u, v); return { x: u / n, z: v / n } }
+  }
+  return null
+}
+const inPit = (M, x, z) => M.pits.findIndex(p => { const c = Math.cos(p.turn), s = Math.sin(p.turn), u = x - p.x, v = z - p.z; return ((u * c + v * s) / p.a) ** 2 + ((v * c - u * s) / p.b) ** 2 < 1 })
+// How much bad ground lies on the straight way from the line to a spot at the foot of the wall
+function trouble(place, x) {
+  const M = MARKS[place]; if (!M) return 0
+  let n = 0, was = { x: 0, z: LINE }; for (let z = LINE - .5; z > .5; z -= .5) { const now = { x: x * (1 - z / LINE), z }; if (crossed(M, was, now)) n++; was = now }
+  return n + M.pits.filter(p => p.z < LINE && Math.abs(p.x - x * (1 - p.z / LINE)) < .5 + p.a).length
+}
 const STILL = { x: 0, y: 0, z: 0 }
 const GRIPS = ['flat', 'flip', 'edge']
 // Metal on metal is slippery and not too springy. The ground and walls divide by these, so each place keeps its own feel.
@@ -599,6 +622,22 @@ function makeTable(place, tune) {
           const u = b.linvel(), kick = Math.min(15, level * .11) * P.seam; b.setLinvel({ x: u.x * (1 - .04 * P.seam), y: Math.max(u.y, kick), z: u.z * (1 - .04 * P.seam) }, true)
           c.heard = T.time; T.hits.push({ kind: 'seam', force: level, i: c.i, x: p.x, y: p.y, z: p.z, t: T.time })
         }
+        const M = MARKS[place]
+        if (M && c.was && foot < .05) {
+          const up = Math.abs(a.y) < .5, crack = level > 9 && crossed(M, c.was, p), pit = inPit(M, p.x, p.z), u = b.linvel()
+          if (crack) { // pulled a little toward the line of the crack, an upright penny most of all, as its rim drops in
+            const along = (u.x * crack.x + u.z * crack.z) / level, over = (u.x * crack.z - u.z * crack.x) / level, by = clamp(along * over * (up ? .3 : .13) + (luck() - .5) * .05, -.17, .17), C1 = Math.cos(by), S1 = Math.sin(by)
+            b.setLinvel({ x: (u.x * C1 + u.z * S1) * .97, y: Math.max(u.y, Math.min(8, level * .06)), z: (u.z * C1 - u.x * S1) * .97 }, true)
+            if (up) { const q = b.rotation(), o = b.angvel(); b.setRotation(mul(turn(0, 1, 0, by), q), true); b.setAngvel({ x: o.x * C1 + o.z * S1, y: o.y, z: o.z * C1 - o.x * S1 }, true) }
+            c.heard = T.time; T.hits.push({ kind: 'crack', force: level * .7, i: c.i, x: p.x, y: p.y, z: p.z, t: T.time })
+          }
+          if (pit >= 0 && pit !== c.pit && level > 3) { // a slow penny is caught, a quick one trips and hops on
+            const slow = clamp((up ? 26 : 16) - level, 0, 10) / 10, keep = .94 - slow * (up ? .7 : .45), o = b.angvel()
+            b.setLinvel({ x: u.x * keep, y: Math.max(u.y, Math.min(9, level * .08) * (1 - slow)), z: u.z * keep }, true); b.setAngvel({ x: o.x * keep, y: o.y * keep, z: o.z * keep }, true)
+            c.heard = T.time; T.hits.push({ kind: 'pit', force: Math.max(8, level * .8), i: c.i, x: p.x, y: p.y, z: p.z, t: T.time })
+          }
+          c.pit = pit
+        }
         c.was = { x: p.x, z: p.z }
       }
       // rough masonry scrubs off a rolling penny's spin, so it runs back instead of hugging the wall
@@ -630,7 +669,7 @@ function makeTable(place, tune) {
   T.free = () => { queue.free(); world.free() }
   return T
 }
-return { RAD, HALF, LINE, SIDE, REAR, G, DT, PLACES, GRIPS, clamp, mix, rng, mul, turn, axisOf, air, release, flight, measure, cents, makeTable }
+return { RAD, HALF, LINE, SIDE, REAR, G, DT, PLACES, MARKS, trouble, GRIPS, clamp, mix, rng, mul, turn, axisOf, air, release, flight, measure, cents, makeTable }
 }
 if (typeof module !== 'undefined') module.exports = makeCore
 </script>
@@ -695,9 +734,9 @@ function think(place, levelId, coins, rand = Math.random) {
   const L = LEVELS.find(l => l.id === levelId), wobble = () => (rand() + rand() + rand() - 1.5) / .5 // spread of about 1
   const list = C.GRIPS.flatMap(grip => AIMS[place][grip].filter(r => r[0] <= .8).map(([arc, power, gap]) => ({ grip, arc, power, gap }))).sort((a, b) => a.gap - b.gap)
   const s = { ...list[Math.floor(rand() * L.styles)] }
-  // choose the clearest lane to the wall
+  // choose the clearest lane to the wall; Pip has not learned to look out for cracks and pits
   let lane = 0, room = -1
-  for (let i = 0; i < 9; i++) { const x = (rand() * 2 - 1) * 14, r = Math.min(9, ...coins.map(p => Math.abs(p.p.x - x))) + rand(); if (r > room) { room = r; lane = x } }
+  for (let i = 0; i < 9; i++) { const x = (rand() * 2 - 1) * 14, r = Math.min(9, ...coins.map(p => Math.abs(p.p.x - x))) + rand() - (levelId === 'easy' ? 0 : C.trouble(place, x) * 4); if (r > room) { room = r; lane = x } }
   s.power = C.clamp(s.power + wobble() * L.miss + (rand() < L.silly ? (rand() * 2 - 1) * .3 : 0), 0, 1)
   return { grip: s.grip, arc: s.arc, power: s.power, aim: C.clamp(Math.atan2(lane, C.LINE) + wobble() * L.side, -.26, .26) }
 }
@@ -796,8 +835,8 @@ const BUILD = {
       stains(g, 90, 12); wallShade(g, .5)
       for (const x of [-60, -20, 20, 60]) for (const [w, c, dx] of [[.55, 'rgba(20,16,13,.85)', 0], [.16, 'rgba(225,215,195,.35)', .42], [.16, 'rgba(225,215,195,.2)', -.42]]) { g.fillStyle = c; g.fillRect(x - w / 2 + dx, -1, w, 130) }
       for (const y of [40, 80]) for (const [w, c, d] of [[.55, 'rgba(20,16,13,.85)', 0], [.16, 'rgba(225,215,195,.35)', .42]]) { g.fillStyle = c; g.fillRect(-80, y - w / 2 + d, 160, w) }
-      const r = C.rng(31); for (const [x, y, a, l] of [[-20, 27, .5, 30], [20, 58, 2.5, 24], [46, 0, 1.9, 34], [-52, 80, -.9, 30]]) { let p = x, q = y, t = a; g.beginPath(); g.moveTo(p, q); for (let i = 0; i < l; i++) { t += (r() - .5) * .9; t += (a - t) * .2; p += Math.cos(t) * .8; q += Math.sin(t) * .8; g.lineTo(p, q) } g.strokeStyle = 'rgba(18,14,11,.75)'; g.lineWidth = .13; g.stroke() }
-      for (let i = 0; i < 26; i++) { const x = (r() - .5) * 130, y = 8 + r() * 112; g.beginPath(); g.ellipse(x, y, .4 + r() * .5, .35 + r() * .4, r() * 3, 0, 7); g.fillStyle = 'rgba(45,40,38,.5)'; g.fill() }
+      for (const c of C.MARKS.brick.cracks) { g.beginPath(); c.forEach(([x, z], i) => i ? g.lineTo(x, z) : g.moveTo(x, z)); g.strokeStyle = 'rgba(18,14,11,.8)'; g.lineWidth = .19; g.stroke() }
+      for (const p of C.MARKS.brick.pits) { g.beginPath(); g.ellipse(p.x, p.z, p.a, p.b, p.turn, 0, 7); g.fillStyle = 'rgba(38,32,29,.68)'; g.fill() }
       chalk(g, 'rgba(255,253,245,', 9)
       // a child's hopscotch, off to one side
       g.strokeStyle = 'rgba(255,214,170,.5)'; g.lineWidth = .28; for (let i = 0; i < 4; i++) g.strokeRect(-45 + (i % 2 ? 0 : 0), 26 + i * 9, 9, 9)
@@ -977,7 +1016,7 @@ return {
     const t = now(); many = t - last > .05 ? 0 : many + 1; last = t; if (many > 5) return
     const v = Math.min(1, force / 190) ** .7
     if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(), g = ctx.createGain(); p.pan.value = Math.max(-.8, Math.min(.8, x / 34)); g.gain.value = .85 + Math.min(1, z / 72) * .35; p.connect(g); g.connect(out); bus = p; setTimeout(() => g.disconnect(), 900) }
-    if (kind === 'seam') { tone(feel.thud * 2.1, .1 * v * (.5 + feel.body), .04, 'triangle'); puff(feel === FEEL.boards ? 700 : 2600, .16 * v, .02) } else
+    if (kind === 'seam' || kind === 'crack' || kind === 'pit') { tone(feel.thud * 2.1, (kind === 'pit' ? .24 : .1) * v * (.5 + feel.body), .04, 'triangle'); puff(feel === FEEL.boards ? 700 : 2600, .16 * v, .02) } else
     if (kind === 'coin') { clink(.16 + .7 * v, 3300, .5); clink(.1 + .4 * v, 3010, .4) }
     else { clink((.06 + .55 * v) * feel.bright, kind === 'wall' ? 2350 : 2700, .1 + .32 * v); if (force > 14) { tone(feel.thud * (kind === 'wall' ? 1.25 : 1), (kind === 'wall' ? .5 : .3) * v * (.4 + feel.body), .09, 'triangle'); puff(kind === 'wall' ? 900 : 1500, .22 * v, .035) } }
     bus = out
@@ -1471,7 +1510,7 @@ function tempo() {
 }
 function play(dt) {
   pace += (tempo() - pace) * (1 - Math.exp(-dt * 9)); acc = Math.min(acc + dt * pace, .1); while (acc >= C.DT && table.busy) { table.step(); acc -= C.DT }
-  sync(); for (const h of table.hits) if (h.force > 7) { sound.hit(h.kind, h.force, h.x, h.z); if (h.force > 28 && h.kind !== 'seam') { if (h.kind !== 'coin') burstDust(h); if (small && sound.on && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(Math.min(22, 4 + h.force / 9)) } if (h.kind === 'wall' && h.force > 60 && !calm) thump = Math.min(1, h.force / 220) } table.hits.length = 0; moveStreak(table.live, dt)
+  sync(); for (const h of table.hits) if (h.force > 7) { sound.hit(h.kind, h.force, h.x, h.z); if (h.force > 28 && !['seam', 'crack', 'pit'].includes(h.kind)) { if (h.kind !== 'coin') burstDust(h); if (small && sound.on && navigator.userActivation?.hasBeenActive) navigator.vibrate?.(Math.min(22, 4 + h.force / 9)) } if (h.kind === 'wall' && h.force > 60 && !calm) thump = Math.min(1, h.force / 220) } table.hits.length = 0; moveStreak(table.live, dt)
   const f = table.coins.find(c => c.flutter)?.flutter, c = table.live, a = C.axisOf(c.body.rotation()), low = c.at.y < RAD + .06, v = Math.hypot(c.v.x, c.v.z), up = Math.abs(a.y) < .55, flat = Math.abs(a.y) > .985 && c.at.y < HALF + .05
   sound.flutter(f ? f.rate * Math.min(1, pace) : 0, f ? f.tilt : 0); sound.roll(low && !f && (up || flat) && v > 1.5 ? v : 0, flat)
   if (!table.busy) settled()
