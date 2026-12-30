@@ -1277,6 +1277,8 @@ let hand = { arc: clamp(+store.get('arc', .3) || 0, 0, 1), grip: C.GRIPS.include
 let tossed = store.get('tossed', 0), lastPower = null, lastToss = null, focus = null, calm = store.get('calm', null) ?? matchMedia('(prefers-reduced-motion:reduce)').matches
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const save = () => store.set('game', game), who = () => G.turn(game), me = () => game.players[who()], css = i => looks.METALS[i].css
+// how a penny came to rest where it did, said beside its distance
+const story = r => { const c = table.live; if (!c || r.i !== c.i || game.players[r.who].level || r.leaner || C.cents(r.gap) === 0) return ''; return c.wallAt >= 0 ? ', off the wall' : c.touch >= 0 ? ', hit a penny' : r.gap < 1 ? ', just short' : ', fell short' }
 const inches = r => r.leaner ? 'Leaner' : C.cents(r.gap) === 0 ? 'Touching' : r.gap.toFixed(2) + ' in'
 const total = g => g.marks.reduce((s, m) => s + C.cents(m.gap), 0) / 100
 const PLACE = { brick: 'Sidewalk', boards: 'Boardwalk', station: 'Station' }, AT = { brick: 'on the sidewalk', boards: 'on the boardwalk', station: 'at the station' }
@@ -1456,12 +1458,13 @@ let tags = []
 function showLines(reads) {
   tags = reads.map((r, k) => { const c = table.coins[r.i].body.translation(); return { r, k, x: c.x, y: c.y, z: c.z } })
   lines.forEach((m, k) => { const t = tags[k]; m.visible = !!t && t.r.gap > .03; if (m.visible) { m.scale.set(.075, 1, t.r.gap); m.position.set(t.r.x, .02, t.r.gap / 2) } })
-  $('#tags').innerHTML = tags.map(t => `<span class="${t.k ? '' : 'best'}" style="--c:${css(t.r.who)}">${game.kind === 'match' ? esc(game.players[t.r.who].name) + ' ' : ''}${inches(t.r)}</span>`).join('')
+  $('#tags').innerHTML = tags.map(t => `<span class="${t.k ? '' : 'best'}" style="--c:${css(t.r.who)}">${game.kind === 'match' ? esc(game.players[t.r.who].name) + ' ' : ''}${inches(t.r)}${story(t.r)}</span>`).join('')
 }
 function placeTags() {
   const els = $('#tags').children, at = tags.map(t => { const [x, y] = toScreen(t.x, t.r.leaner ? t.y + RAD : 0, t.r.leaner ? t.z : t.z + RAD); return { x, y: y + (t.r.leaner ? -10 : 42) } })
-  if (at.length > 1 && Math.abs(at[0].x - at[1].x) < 170 && Math.abs(at[0].y - at[1].y) < 38) { const [a, b] = at[0].x <= at[1].x ? [at[0], at[1]] : [at[1], at[0]], m = (a.x + b.x) / 2; a.x = Math.min(a.x, m - 88); b.x = Math.max(b.x, m + 88) }
-  at.forEach((p, i) => { els[i].style.left = clamp(p.x, 84, innerWidth - 84) + 'px'; els[i].style.top = clamp(p.y, 150, innerHeight - 20) + 'px' })
+  const wide = [...els].map(e => e.offsetWidth / 2), apart = wide.length > 1 ? (wide[0] + wide[1]) / 2 + 3 : 0
+  if (at.length > 1 && Math.abs(at[0].x - at[1].x) < apart * 2 && Math.abs(at[0].y - at[1].y) < 38) { const [a, b] = at[0].x <= at[1].x ? [at[0], at[1]] : [at[1], at[0]], m = (a.x + b.x) / 2; a.x = Math.min(a.x, m - apart); b.x = Math.max(b.x, m + apart) }
+  at.forEach((p, i) => { els[i].style.left = clamp(p.x, wide[i] + 6, innerWidth - wide[i] - 6) + 'px'; els[i].style.top = clamp(p.y, 150, innerHeight - 20) + 'px' })
 }
 function frameUp(reads) { // a view that holds these pennies and the foot of the wall
   const P = reads.map(r => table.coins[r.i].body.translation()), far = reads.length > 1 && (Math.abs(P[0].x - P[1].x) > 26 || Math.abs(P[0].z - P[1].z) > 16), keep = far ? [0] : reads.map((_, i) => i), xs = keep.map(i => P[i].x), zs = keep.map(i => P[i].z)
