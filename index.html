@@ -83,6 +83,7 @@ header .text{white-space:nowrap;padding:0 14px;margin-left:12px;font-weight:600}
 #gauge{position:fixed;z-index:1;left:50%;transform:translateX(-50%);bottom:calc(14px + var(--safe));width:min(340px,calc(100vw - 200px));padding:10px 14px 7px;border-radius:14px;background:var(--panel);text-align:center;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;pointer-events:none}
 #gauge div{position:relative;height:12px;border-radius:6px;background:repeating-linear-gradient(90deg,#ffffff2b 0 calc(10% - 1px),#0000 calc(10% - 1px) 10%);margin-bottom:4px}
 #gauge i{position:absolute;inset:0 auto 0 0;width:0;border-radius:6px;background:linear-gradient(90deg,#f7c469,#e8683d);background-size:312px 100%}
+#gauge b{position:absolute;top:-3px;bottom:-3px;width:14%;margin-left:-7%;border-radius:5px;background:#62d98a4d;box-shadow:inset 0 0 0 2px #7cf0a4}
 #gauge u{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1.500px;border-radius:2px;background:#fff}
 body.wait #arc,body.wait #grips,body.wait #gauge{opacity:.55;transition:opacity .3s}body.wait #arc,body.wait #grips{pointer-events:none}
 #clear{position:fixed;z-index:1;left:50%;transform:translateX(-50%);bottom:calc(74px + var(--safe));height:44px;padding:0 16px;font-weight:600}
@@ -174,7 +175,7 @@ html{touch-action:manipulation}
   <button role="radio" data-grip="flip" title="Flip (2)"><svg viewBox="0 0 32 24"><ellipse cx="16" cy="13" rx="9" ry="3.500" transform="rotate(-32 16 13)"/><path d="M7 9c1-5 9-8 15-5m-4-1.500 4 1.500-1.500 4"/></svg><span>Flip</span></button>
   <button role="radio" data-grip="edge" title="Edge (3)"><svg viewBox="0 0 32 24"><ellipse cx="16" cy="11" rx="3.500" ry="9"/><path d="M5 21h22M23 7c3 2 3 6 0 8"/></svg><span>Edge</span></button>
 </div>
-<div id="gauge" role="img" aria-label="Strength"><div><i></i><u hidden></u></div><span>Strength</span></div>
+<div id="gauge" role="img" aria-label="Strength"><div><i></i><b hidden></b><u hidden></u></div><span>Strength</span></div>
 <button id="clear" hidden>Pick up pennies</button>
 
 <dialog id="setup" aria-labelledby="st">
@@ -1315,7 +1316,7 @@ function ready(first) {
   hurry = false; const p = me(); state = p.level ? 'think' : 'aim'; cpu = null
   document.body.classList.toggle('wait', !!p.level)
   if (p.level) { cpu = { ...G.think(game.place, p.level, game.poses), t: 0, wait: .85 + Math.random() * .5 }; hint(`${p.name} is lining up`) }
-  else hint(tossed < 1 ? 'Pull back anywhere, then let go' : tossed < 3 ? 'A longer pull throws harder. The mark is your last toss' : '')
+  else hint(tossed < 1 ? 'Pull back until the bar reaches the green band, then let go' : tossed < 3 ? 'Stop in the green band. The white mark is your last toss' : '')
   $('#hand').hidden = !!p.level || tossed > 0; $('#clear').hidden = game.kind !== 'free' || !game.poses.length
   const people = game.players.filter(q => !q.level).length
   if (people > 1 || first) call('', people > 1 ? `${p.name}, your toss` : p.level ? `${p.name} goes first` : game.kind === 'match' ? 'You go first' : game.kind === 'ten' ? 'Ten tosses, lowest total' : 'Practice as long as you like', 1300)
@@ -1399,6 +1400,8 @@ function drawAim() {
   dots.visible = state === 'aim' && !!(pull || keyPull || hand.power === 0); $('#arc').style.setProperty('--v', hand.arc * ($('#arc div').clientHeight || 130)); $('#arc').setAttribute('aria-valuenow', Math.round(hand.arc * 100)); $('#arc').setAttribute('aria-valuetext', hand.arc < .2 ? 'Slide' : hand.arc > .7 ? 'Lob' : 'Toss')
   $$('#grips button').forEach(b => { const on = b.dataset.grip === hand.grip; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1 })
   mark.visible = state === 'aim' && !!(pull || keyPull); if (mark.visible) mark.position.set(Math.tan(hand.aim) * LINE, .03, 1.7)
+  // while learning, and always in practice, a green band marks the strength that suits this place, grip and arc
+  const band = $('#gauge b'); band.hidden = !(state === 'aim' && (game.kind === 'free' || tossed < 12)); if (!band.hidden) band.style.left = clamp(G.best(game.place, hand.grip, hand.arc).power, .07, .93) * 100 + '%'
   const u = $('#gauge u'); u.hidden = lastPower === null; if (lastPower !== null) u.style.left = lastPower * 100 + '%'
   if (!dots.visible) return
   // the first part of the flight; all of it in practice and for the very first tosses
